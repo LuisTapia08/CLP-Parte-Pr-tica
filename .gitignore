@@ -1,0 +1,18 @@
+# Ambiente virtual
+venv/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Configuracao local da maquina (porta COM e calibracao do sensor)
+config.json
+
+# Registros CSV gerados a cada conexao do supervisorio
+registros/
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/
