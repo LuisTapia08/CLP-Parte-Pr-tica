@@ -1,106 +1,75 @@
-# CLP — Controle de Nível de Água
+# CLP — Controle de Nível de Água (simulador)
 
 Parte prática da disciplina de **Controladores Lógicos Programáveis** — Engenharia de Computação, Faculdade Martha Falcão.
 
-Um **Arduino Uno** faz o papel de CLP e roda um programa em **Ladder** (OpenPLC). Esse programa liga e desliga a bomba conforme o nível do reservatório. Um **supervisório em Python** (IHM/SCADA didático) conversa com o CLP por **Modbus RTU** pelo cabo USB: mostra o processo, desenha o gráfico, grava CSV e envia comandos e setpoints.
+O programa de controle foi feito em **Ladder** no OpenPLC Editor (`CLP_Nivel_Agua/plc.xml`, 14 linhas). Um **simulador em Python** executa essas mesmas 14 linhas a cada 50 ms, como um CLP faria, e uma tela em Tkinter faz o papel do painel de botões e da IHM. Não há hardware: o reservatório e o sensor também são simulados.
 
-> O Python **não** aciona a bomba diretamente. Quem decide ligar ou desligar é sempre o Ladder.
-
-```
-Sensor/botões → [ARDUINO UNO = CLP, Ladder] → LED da bomba (D7)
-                          │
-                Modbus RTU (USB, 115200)
-                          │
-             [PYTHON = supervisório]
-```
-
----
-
-## Funcionalidades do supervisório
-
-- Leitura do CLP a cada 0,5 s (nível, setpoints, memórias, saídas e entradas físicas)
-- Desenho do reservatório com as linhas MIN/MAX e indicação da bomba
-- Gráfico nível × tempo dos últimos 180 s (faixa azul = bomba ligada)
-- Comandos remotos: Ligar, Desligar e Reconhecer alarme
-- Envio de setpoints em % (convertidos para `%QW3` / `%QW4`)
-- Calibração do sensor (marcar vazio e cheio)
-- Registro de eventos e gravação de cada ensaio em CSV
-- **Modo simulação**, que reproduz a lógica do Ladder para testar a tela sem o Arduino
-
-## Tecnologias utilizadas
-
-- Python 3.14 + Tkinter
-- pymodbus (Modbus RTU)
-- pyserial
-- OpenPLC Editor (Ladder / PLCopen XML)
-- Arduino Uno
-
-## Estrutura do projeto
+> A tela **não** aciona a bomba diretamente. Quem decide ligar ou desligar é sempre o Ladder.
 
 ```
-main.py                          ponto de entrada (python main.py [--simular])
-requirements.txt
-src/
-   shared/
-      constants.py               caminhos, tempos, cores e mapa Modbus do Ladder
-      config.py                  leitura/gravação do config.json
-      estado.py                  EstadoCLP (fotografia lida a cada ciclo)
-   modules/
-      modbus/main.py             cliente Modbus RTU real + lista de portas COM
-      simulador/main.py          CLP simulado (mesma lógica do Ladder)
-      calibracao/main.py         conversão %IW0 ↔ % do reservatório
-      registro_csv/main.py       gravação do ensaio em CSV
-      interface/
-         main.py                 tela do supervisório (Tkinter)
-         componentes.py          estilos e lâmpada de painel
-         desenho.py              reservatório e gráfico
-CLP_Nivel_Agua/                  programa Ladder (plc.xml, beremiz.xml, equivalente em ST)
-imagens/                         diagramas (ligações, Ladder, tela)
-slides/                          apresentação da parte prática (.pptx)
-GUIA_DE_MONTAGEM.md / .pdf       passo a passo completo da montagem
-```
-
-## Instalação do ambiente
-
-No PowerShell, dentro da pasta do projeto:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+[ painel de botões ] ──%IX──► [ CLP simulado: Ladder, 14 linhas ] ──%QX0.0──► BOMBA ──► reservatório
+                                      ▲            │                                      │
+        comandos %QX1.x, setpoints %QW│            │ leitura de todas as tags  NIVEL_RAW %IW0
+                                      │            ▼                                      │
+                              [ tela / IHM ] ◄────────────────────────────────────────────┘
 ```
 
 ## Executando
 
-Com o ambiente virtual ativado:
+Só precisa de Python 3 com Tkinter (já vem no instalador do Windows).
 
 ```powershell
-python main.py --simular   # testa a tela sem o Arduino
-python main.py             # conecta ao Arduino (escolha a porta COM na tela)
+python main.py               # abre a tela com o CLP simulado
+python main.py --registrar   # idem, gravando o ensaio em registros/*.csv
+python -m unittest -v        # 12 testes
+python -m src.gerar_matriz   # regenera docs/MATRIZ_RASTREABILIDADE.md
 ```
 
-Para conectar ao Arduino, ele precisa estar gravado pelo OpenPLC com o servidor **Modbus RTU** habilitado (**115200 baud, Slave ID 1**). Feche o OpenPLC Editor e a IDE Arduino antes, porque eles ocupam a porta serial.
+## A tela
 
-## Arquivos gerados
+- **Ladder ao vivo**: as 14 linhas, com contatos fechados em verde e bobinas energizadas em azul. Clicar numa linha explica por que ela está ou não energizada.
+- **Passar o mouse** sobre qualquer controle destaca a tag em todas as linhas onde ela aparece.
+- **Painel de botões** (entradas `%IX`): BT_LIGA, BT_DESLIGA (NF), CH_MANUAL, BT_BOMBA_MAN.
+- **Comandos da IHM** (`%QX1.0–1.2`) e **setpoints** (`%QW3/%QW4`).
+- **Falha "bomba a seco"**: mexe só no processo simulado, para demonstrar o alarme.
+- **Eventos**: cada tag que mudou e qual linha do Ladder a escreveu.
 
-| Arquivo | Conteúdo |
-|---|---|
-| `config.json` | Porta, Slave ID e calibração do sensor (criado ao conectar ou calibrar) |
-| `registros/ensaio_AAAAMMDD_HHMMSS.csv` | Um arquivo por conexão: data/hora, nível, A0, `%IW0`, setpoints e estados |
+## Estrutura
 
-Os dois ficam fora do Git (`.gitignore`), porque são específicos de cada máquina e de cada ensaio.
+```
+main.py                     ponto de entrada
+CLP_Nivel_Agua/plc.xml      O LADDER (fonte da verdade, feito no OpenPLC Editor)
+src/
+  tags.py                   tabela única: nome da tag no Ladder → endereço IEC → descrição
+  config.py                 períodos e escala do sensor simulado
+  gerar_matriz.py           gera docs/MATRIZ_RASTREABILIDADE.md a partir do código
+  clp/
+    ladder.py               as 14 linhas como tabela (mesmos localId do plc.xml) + varredura
+    simulado.py             CLP simulado: ciclo de 50 ms (entradas → Ladder → saídas)
+    processo.py             reservatório e sensor simulados (fora do CLP)
+    estado.py               fotografia {TAG: valor} lida pela tela
+  interface/
+    janela.py               montagem da tela, leitura periódica e log de eventos
+    painel_rastreio.py      Ladder ao vivo + explicação por linha
+    painel_controles.py     botões, comandos, setpoints e lâmpadas
+    desenho.py, estilo.py   reservatório, gráfico, cores
+  extras/                   conversão % ↔ valor bruto e registro CSV (opcional)
+tests/test_ladder.py        igualdade com o plc.xml e cenários do Ladder
+docs/
+  MATRIZ_RASTREABILIDADE.md controle da tela ↔ tag ↔ endereço ↔ linha do Ladder
+  ROTEIRO_BANCA.md          roteiro da apresentação + perguntas difíceis
+  guia_banca.html           o mesmo guia, em página interativa
+```
 
-## Mapa Modbus
+## Tags
 
-| Variável | Endereço | Modbus | Descrição |
-|---|---|---|---|
-| Bomba | `%QX0.0` | coil 0 | Saída D7 |
-| LEDs sistema / alarme / manual | `%QX0.1`–`%QX0.3` | coils 1–3 | D8, D12, D13 |
-| Comandos LIGA / DESLIGA / RECONHECE | `%QX1.0`–`%QX1.2` | coils 8–10 | Pulsos vindos do Python |
-| Sistema ON, demanda, alarme, nível baixo/alto | `%QX1.3`–`%QX1.7` | coils 11–15 | Memórias do Ladder |
-| Botões e chave (D2–D5) | `%IX0.0`–`%IX0.3` | discrete inputs 0–3 | Entradas físicas |
-| Nível (A0) | `%IW0` | input register 0 | `analogRead() × 64` |
-| Setpoints mín. / máx. | `%QW3` / `%QW4` | holding registers 3–4 | Escritos pelo supervisório |
+| Tags | Endereço | Quem escreve |
+|---|---|---|
+| BT_LIGA, BT_DESLIGA, CH_MANUAL, BT_BOMBA_MAN | `%IX0.0`–`%IX0.3` | botões do painel |
+| NIVEL_RAW | `%IW0` | sensor (processo simulado) |
+| BOMBA, LED_SISTEMA, LED_ALARME, LED_MANUAL | `%QX0.0`–`%QX0.3` | Ladder (L6, L9–L11) |
+| CMD_LIGA_REM, CMD_DESL_REM, CMD_RECONHECE | `%QX1.0`–`%QX1.2` | tela (pulso), zerados por L12–L14 |
+| SISTEMA_ON, DEMANDA, ALARME, NIVEL_BAIXO, NIVEL_ALTO | `%QX1.3`–`%QX1.7` | Ladder (L1–L8) |
+| SP_MIN, SP_MAX | `%QW3`, `%QW4` | tela |
 
-Detalhes de ligação, importação do Ladder, gravação e testes estão no [GUIA_DE_MONTAGEM.md](GUIA_DE_MONTAGEM.md).
+A tabela completa está em [docs/MATRIZ_RASTREABILIDADE.md](docs/MATRIZ_RASTREABILIDADE.md).

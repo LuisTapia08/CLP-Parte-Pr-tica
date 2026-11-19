@@ -127,7 +127,7 @@ python -m pip install -r requirements.txt
 python main.py --simular
 ```
 
-3. Clique em **Ligar**. O nível sobe e desce entre as linhas MIN e MAX e a lâmpada “Bomba (saída D7)” liga/desliga sozinha.
+3. Clique em **Ligar**. O nível sobe e desce entre as linhas SP_MIN e SP_MAX e a lâmpada **BOMBA** liga/desliga sozinha. O painel “Ladder ao vivo” mostra cada linha energizando (veja `docs/ROTEIRO_BANCA.md`).
 
 > Se `py` não funcionar, use `python`.
 
@@ -252,9 +252,9 @@ Painéis da tela:
 
 **Calibração (uma vez):**
 
-1. Supervisório conectado, copo **vazio** (sensor seco) → **Marcar VAZIO**.
-2. Encha até o topo das trilhas do sensor → **Marcar CHEIO**.
-3. Setpoints: **Liga em 25 %**, **Desliga em 75 %** → **Enviar**.
+1. Supervisório conectado, copo **vazio** (sensor seco) → **Calibrar sensor: vazio** (canto superior direito).
+2. Encha até o topo das trilhas do sensor → **Calibrar sensor: cheio**.
+3. Setpoints: **SP_MIN = 25 %**, **SP_MAX = 75 %** → **Enviar setpoints**.
 
 **Operação sem bomba (a equipe é a bomba):**
 
@@ -313,6 +313,8 @@ CLP_Nivel_Agua/                 programa Ladder (PLCopen XML)
    NivelAgua_equivalente_ST.txt
 main.py                         ponto de entrada do supervisório
 src/                            código do supervisório (ver README.md)
+tests/                          testes (Ladder Python = plc.xml, cenários, mapa Modbus)
+docs/                           matriz de rastreabilidade e roteiro da apresentação
 requirements.txt                dependências Python
 imagens/                        diagramas (ligações, Ladder, tela)
 slides/                         apresentação da parte prática (.pptx)

@@ -1,9 +1,12 @@
+"""
+Simulador do CLP - Controle de Nivel de Agua.
+
+    python main.py               abre a tela com o CLP simulado (Ladder de CLP_Nivel_Agua/plc.xml)
+    python main.py --registrar   idem, gravando o ensaio em registros/*.csv
+"""
 import sys
 
-from src.modules.interface.main import iniciar_supervisorio
+from src.interface.janela import iniciar
 
-# Uso:
-#   python main.py            (escolher a porta na tela)
-#   python main.py --simular  (testar a tela sem o Arduino)
 if __name__ == "__main__":
-    iniciar_supervisorio(simular="--simular" in sys.argv)
+    iniciar(registrar="--registrar" in sys.argv)

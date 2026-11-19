@@ -1,5 +1,9 @@
-"""Conversao entre o valor bruto do CLP (%IW0) e a porcentagem do reservatorio."""
-from src.shared.constants import ESCALA_ADC
+"""
+EXTRA - conversao entre NIVEL_RAW (%IW0) e % do reservatorio, usando a calibracao do sensor.
+Nao interfere no Ladder: o CLP compara valores BRUTOS (NIVEL_RAW x SP_MIN/SP_MAX);
+a porcentagem existe so para a tela ficar legivel.
+"""
+from src.tags import ESCALA_ADC
 
 
 def pct(cfg, raw):
