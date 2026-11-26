@@ -1,1 +1,2 @@
-﻿# Sem dependencias externas: so Python 3 com Tkinter (ja vem no instalador do Windows).
+# Python 3 com Tkinter (ja vem no instalador do Windows) + biblioteca Modbus.
+pymodbus==3.16.1

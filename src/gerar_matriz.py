@@ -43,10 +43,22 @@ def expressao(linha):
 
 def quem_escreve(tag):
     t = TAG[tag]
-    externo = {"entrada": "botao do painel", "analogica": "sensor (processo simulado)",
-               "comando": "tela (pulso)", "setpoint": "tela"}.get(t.papel)
+    externo = {"entrada": "botao do painel (campo)", "analogica": "sensor (processo simulado)",
+               "comando": "tela (pulso, Modbus FC05)", "setpoint": "tela (Modbus FC06)"}.get(t.papel)
     partes = [p for p in (ladder.descrever_escrita(tag), externo) if p and p != "-"]
     return " + ".join(partes)
+
+
+def modbus(tag):
+    """Endereco Modbus (mesmo mapa do OpenPLC) e funcoes usadas: 'coil 8 (FC01/FC05)'."""
+    t = TAG[tag]
+    area, fc = {"di": ("entrada", "FC02"), "coil": ("coil", "FC01"),
+                "ir": ("input reg", "FC04"), "hr": ("holding", "FC03")}[t.area]
+    if t.papel == "comando":
+        fc += "/FC05"
+    elif t.papel == "setpoint":
+        fc += "/FC06"
+    return f"{area} {t.indice} ({fc})"
 
 
 def lista(nums):
@@ -57,23 +69,25 @@ def gerar():
     out = ["# Matriz de rastreabilidade — Interface ↔ Ladder", "",
            "> **Arquivo gerado** por `python -m src.gerar_matriz` a partir de `src/tags.py` e `src/clp/ladder.py`.",
            "> A tabela do Ladder em Python e conferida contra o `plc.xml` pelo teste `tests/test_ladder.py`.",
+           "> A tela fala com o CLP simulado por **Modbus TCP** (127.0.0.1:502); o mapa Modbus e conferido por `tests/test_modbus.py`.",
+           "> Botoes do painel e sensor sao o *campo* (fios nas entradas): no Modbus, entradas sao so leitura.",
            "> Nao edite a mao: altere o codigo e gere de novo.", "",
            "Legenda: **L** = linha (rung) do Ladder · NA `┤ ├` · NF `┤/ ├` · `( )` bobina · `(S)` SET · `(R)` RESET", "",
            "## 1. Controles da tela → tag → Ladder", "",
-           "| Controle na tela | Tag (Ladder) | Endereco IEC | Lido em | Escrito por | O que acontece |",
-           "|---|---|---|---|---|---|"]
+           "| Controle na tela | Tag (Ladder) | Endereco IEC | Modbus | Lido em | Escrito por | O que acontece |",
+           "|---|---|---|---|---|---|---|"]
     for ctrl, tag, efeito in CONTROLES:
         t = TAG[tag]
-        out.append(f"| {ctrl} | `{tag}` | `{t.endereco}` | "
+        out.append(f"| {ctrl} | `{tag}` | `{t.endereco}` | {modbus(tag)} | "
                    f"{lista(ladder.linhas_que_leem(tag))} | {quem_escreve(tag)} | {efeito} |")
-    out += ["| Caixa **Falha: bomba gira a seco** | — (processo, fora do CLP) | — | — | — | "
+    out += ["| Caixa **Falha: bomba gira a seco** | — (processo, fora do CLP) | — | — | — | — | "
             "Agua para de entrar. Com BOMBA = 1 por 60 s o TON_SECO da L7 da SET em ALARME; "
             "no ciclo seguinte o NF ┤/ALARME├ da L6 abre e a bomba desliga. |", "",
             "## 2. Todas as tags", "",
-            "| Tag | Endereco | Papel | Descricao | Lida em | Escrita por |",
-            "|---|---|---|---|---|---|"]
+            "| Tag | Endereco | Modbus | Papel | Descricao | Lida em | Escrita por |",
+            "|---|---|---|---|---|---|---|"]
     for t in TAGS:
-        out.append(f"| `{t.nome}` | `{t.endereco}` | {t.papel} | "
+        out.append(f"| `{t.nome}` | `{t.endereco}` | {modbus(t.nome)} | {t.papel} | "
                    f"{t.descricao} | {lista(ladder.linhas_que_leem(t.nome))} | {quem_escreve(t.nome)} |")
     out += ["", "## 3. As 14 linhas do Ladder", "",
             "| Linha | O que faz | Logica (esquerda → direita) | Bobina | plc.xml (localId) |",

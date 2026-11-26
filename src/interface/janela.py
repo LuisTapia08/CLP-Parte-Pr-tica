@@ -1,14 +1,18 @@
 """
 TELA DO SIMULADOR - Controle de Nivel de Agua.
 
+    CAMPO (fios)                          CLP                                      CAMPO
     [painel de botoes] --%IX--> [ CLP simulado: Ladder 14 linhas ] --%QX0.0--> BOMBA --> reservatorio
-                                        ^   |                                                 |
-           comandos %QX1.x, SP %QW      |   |  leitura de todas as tags        NIVEL_RAW %IW0 |
-                                        |   v                                                 |
-                              [ esta tela (IHM) ] <-------------------------------------------+
+                                [ servidor Modbus TCP            ]                          |
+                                        ^   |                              NIVEL_RAW %IW0   |
+     FC05 comandos %QX1.x, FC06 SP %QW  |   |  FC01/02/03/04 leitura       <----------------+
+                                        |   v
+                              [ esta tela (IHM) = cliente Modbus TCP ]
 
-A tela NUNCA liga a bomba: ela so aperta botoes, envia comandos/setpoints e mostra o estado.
-Quem decide e o Ladder (src/clp/ladder.py, igual ao CLP_Nivel_Agua/plc.xml).
+A tela fala com o CLP SO por Modbus (src/clp/cliente_modbus.py), como uma IHM/SCADA real.
+Os botoes do painel e a falha do processo representam o CAMPO (fios ligados nas entradas):
+no Modbus, entradas sao so leitura, entao eles agem direto no CLP simulado (forcar_entrada).
+A tela NUNCA liga a bomba. Quem decide e o Ladder (src/clp/ladder.py, igual ao plc.xml).
 """
 import threading
 import time
@@ -18,8 +22,10 @@ from datetime import datetime
 from tkinter import messagebox, ttk
 
 from src.clp import ladder
+from src.clp.cliente_modbus import ClienteModbus, FalhaModbus
+from src.clp.servidor_modbus import ServidorModbus
 from src.clp.simulado import ClpSimulado
-from src.config import ESCALA_SENSOR, JANELA_GRAFICO, PERIODO_TELA
+from src.config import ESCALA_SENSOR, JANELA_GRAFICO, MODBUS_HOST, MODBUS_PORTA, PERIODO_TELA
 from src.extras.calibracao import pct, raw_de_pct
 from src.interface.desenho import desenhar_grafico, desenhar_tanque
 from src.interface.estilo import COR, aplicar_estilos
@@ -41,6 +47,7 @@ class Supervisorio(tk.Tk):
             pass
         self.cfg = ESCALA_SENSOR
         self.clp, self.estado, self.anterior, self.registro = None, None, None, None
+        self.servidor, self.ihm = None, None
         self.rodando = False
         self.hist = deque()
         self._montar()
@@ -103,17 +110,31 @@ class Supervisorio(tk.Tk):
         desenhar_tanque(self.cv_tanque, self.cfg, None)
         self.protocol("WM_DELETE_WINDOW", self.sair)
 
-    # ================================================================== CLP simulado
+    # ================================================================== CLP simulado + Modbus
     def iniciar_clp(self):
+        # 1. o CLP: varre o Ladder a cada 50 ms numa thread propria
         self.clp = ClpSimulado(self.cfg["adc_vazio"], self.cfg["adc_cheio"])
         self.clp.conectar()
+        # 2. o CLP abre o servidor Modbus TCP (como o OpenPLC Runtime)
+        # 3. a tela se conecta como cliente Modbus (como uma IHM/SCADA)
+        try:
+            self.servidor = ServidorModbus(self.clp, MODBUS_HOST, MODBUS_PORTA)
+            self.servidor.iniciar()
+            self.ihm = ClienteModbus(MODBUS_HOST, MODBUS_PORTA)
+            self.ihm.conectar()
+        except Exception as e:
+            self.clp.fechar()
+            self.lbl_con.configure(text=f"● Modbus falhou: {e}", foreground=COR["alarme"])
+            messagebox.showerror("Modbus", f"Nao foi possivel abrir o Modbus TCP em {MODBUS_HOST}:{MODBUS_PORTA}.\n\n{e}\n\n"
+                                 "Se a porta estiver ocupada, troque MODBUS_PORTA em src/config.py.")
+            return
         if self.registrar:
             from src.extras.registro_csv import RegistroCSV
             self.registro = RegistroCSV()
         self.lbl_rodape.configure(text=f"Registro CSV: {self.registro.nome}" if self.registro else
                                   "Registro CSV desligado (use --registrar)")
         self.rodando = True
-        origem = "CLP simulado: Ladder executado em src/clp/simulado.py a cada 50 ms"
+        origem = f"CLP simulado (Ladder a cada 50 ms) · tela ↔ CLP por Modbus TCP {MODBUS_HOST}:{MODBUS_PORTA}"
         self.lbl_con.configure(text=f"● {origem}", foreground=COR["ok"])
         self.evento(origem)
         threading.Thread(target=self._laco_leitura, daemon=True).start()
@@ -121,7 +142,12 @@ class Supervisorio(tk.Tk):
     def _laco_leitura(self):
         while self.rodando:
             t0 = time.time()
-            self.after(0, self._novo_estado, self.clp.ler())
+            try:
+                est = self.ihm.ler()                 # FC01 + FC02 + FC04 + FC03
+            except (FalhaModbus, OSError) as e:
+                self.after(0, lambda e=e: self.lbl_con.configure(text=f"● Falha Modbus: {e}", foreground=COR["alarme"]))
+            else:
+                self.after(0, self._novo_estado, est)
             time.sleep(max(0.05, PERIODO_TELA - (time.time() - t0)))
 
     # ================================================================== atualizacao
@@ -172,18 +198,23 @@ class Supervisorio(tk.Tk):
 
     # ================================================================== acoes do usuario
     def entrada(self, tag, valor):
-        """Botao/chave do painel -> entrada %IX lida pelo CLP no proximo ciclo."""
+        """Botao/chave do painel -> entrada %IX lida pelo CLP no proximo ciclo.
+        E o FIO do campo, nao Modbus: no Modbus uma entrada e so leitura."""
         if not self.rodando:
             return
         self.clp.forcar_entrada(tag, valor)
-        self.evento(f"VOCE  {tag} = {int(valor)}  ({TAG[tag].endereco}) → {onde_atua(tag)}")
+        self.evento(f"CAMPO {tag} = {int(valor)}  ({TAG[tag].endereco}, fio do painel) → {onde_atua(tag)}")
 
     def comando(self, tag):
-        """Pulso em um bit %QX1.x. O proprio Ladder zera o bit (linhas 12-14)."""
+        """Pulso em um bit %QX1.x, enviado por Modbus (FC05). O proprio Ladder zera o bit (linhas 12-14)."""
         if not self.rodando:
             return
-        self.clp.escrever(tag, True)
-        self.evento(f"VOCE  {tag} := 1  ({TAG[tag].endereco}) → {onde_atua(tag)}")
+        try:
+            self.ihm.escrever(tag, True)
+        except (FalhaModbus, OSError) as e:
+            messagebox.showerror("Modbus", str(e))
+            return
+        self.evento(f"IHM   {tag} := 1  ({TAG[tag].endereco}, Modbus {ClienteModbus.descrever(tag)}) → {onde_atua(tag)}")
 
     def enviar_setpoints(self, txt_min, txt_max):
         if not self.rodando:
@@ -199,8 +230,13 @@ class Supervisorio(tk.Tk):
             return
         for tag, p in (("SP_MIN", pmin), ("SP_MAX", pmax)):
             raw = raw_de_pct(self.cfg, p)
-            self.clp.escrever(tag, raw)
-            self.evento(f"VOCE  {tag} := {raw} ({p:.0f}%)  ({TAG[tag].endereco}) → {onde_atua(tag)}")
+            try:
+                self.ihm.escrever(tag, raw)          # FC06 no holding register 3 / 4
+            except (FalhaModbus, OSError) as e:
+                messagebox.showerror("Modbus", str(e))
+                return
+            self.evento(f"IHM   {tag} := {raw} ({p:.0f}%)  ({TAG[tag].endereco}, "
+                        f"Modbus {ClienteModbus.descrever(tag)}) → {onde_atua(tag)}")
 
     def falha_processo(self, ligada):
         if self.rodando:
@@ -209,6 +245,10 @@ class Supervisorio(tk.Tk):
 
     def sair(self):
         self.rodando = False
+        if self.ihm:
+            self.ihm.fechar()
+        if self.servidor:
+            self.servidor.parar()
         if self.clp:
             self.clp.fechar()
         if self.registro:

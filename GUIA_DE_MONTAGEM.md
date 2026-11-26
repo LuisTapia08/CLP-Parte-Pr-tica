@@ -5,6 +5,29 @@ Equipe: Caio Alecrim, Luís Tápia, Nickolas Castanheiras
 
 ---
 
+> **Atenção: a demonstração atual é em simulação, não no Arduino.**
+>
+> * Hoje tudo roda no PC, num único programa. O **CLP é simulado** em Python (`src/clp/simulado.py`) e executa as mesmas 14 linhas do Ladder do `CLP_Nivel_Agua/plc.xml` a cada 50 ms (a igualdade é conferida por teste automático).
+> * O CLP simulado abre um **servidor Modbus TCP em `127.0.0.1`, porta `502`** (a porta padrão do Modbus TCP, a mesma do OpenPLC Runtime; configurável em `src/config.py`, `MODBUS_HOST` / `MODBUS_PORTA`). O supervisório é um **cliente Modbus TCP** (pymodbus) e fala com o CLP só por ele.
+> * O **mapa de endereços é o mesmo da seção 2** (coils 0–15 = `%QX0.0–1.7`, discrete inputs 0–3 = `%IX0.0–0.3`, input register 0 = `%IW0`, holding registers 3 e 4 = `SP_MIN`/`SP_MAX`) e as funções também (leitura FC01/02/03/04; escrita FC05 nos comandos e FC06 nos setpoints). Só muda o transporte: rede TCP em vez de serial RTU pela USB.
+> * Os botões do painel na tela representam os **fios do campo** (entradas `%IX`) e não passam pelo Modbus, porque no Modbus entradas são só leitura.
+>
+> Como rodar:
+>
+> ```powershell
+> cd C:\workspace\CLP_Parte_Pratica
+> .\.venv\Scripts\Activate.ps1
+> pip install -r requirements.txt     # pymodbus 3.16.1
+> python -m unittest                  # Ran 16 tests ... OK
+> python main.py                      # (ou python main.py --registrar para gravar CSV)
+> ```
+>
+> Não existe mais `--simular`, “Modo simulação”, porta COM, Slave ID, `config.json` nem botões de calibração. O roteiro da demonstração está em `docs/ROTEIRO_BANCA.md`.
+>
+> **As seções sobre Arduino, montagem elétrica, OpenPLC no Uno e Modbus RTU (seções 0 a 3 e 5 a 13) ficam como “projeto físico previsto”.** Elas descrevem como o protótipo seria montado com hardware; não são o que está sendo demonstrado.
+
+---
+
 ## 0. Resumo rápido (leia primeiro)
 
 * O **Arduino Uno é o CLP**: recebe o firmware do **OpenPLC** e executa o programa em **Ladder (IEC 61131‑3)**.
@@ -31,7 +54,7 @@ A bomba disponível (HAIZHI HZ‑300) é de **110–240 V AC** (ligada na tomada
 | Camada | Ferramenta | O que faz | O que **não** faz |
 |---|---|---|---|
 | Controle (CLP) | OpenPLC Editor → Arduino Uno | Lê entradas, compara com setpoints, histerese, intertravamento, alarme, aciona a saída da bomba | — |
-| Supervisão | Python 3 (`supervisorio.py`) | Exibe nível/estados, gráfico, envia LIGA/DESLIGA/RECONHECER e setpoints, grava CSV | Não aciona a saída da bomba diretamente |
+| Supervisão | Python 3 (`main.py`, código em `src/`) | Exibe nível/estados, gráfico, envia LIGA/DESLIGA/RECONHECER e setpoints, grava CSV | Não aciona a saída da bomba diretamente |
 
 > Prova na apresentação: com o Arduino alimentado (bateria 9 V ou power bank) e o **USB do PC desconectado**, o LED da bomba continua obedecendo ao nível — a lógica está no CLP.
 
@@ -112,9 +135,9 @@ Variáveis internas acessadas pelo Python via Modbus (sem pino físico):
 
 ---
 
-## 4. Passo 1 — Python e supervisório em modo simulação
+## 4. Passo 1 — Python e supervisório com o CLP simulado
 
-Faça isso primeiro: confirma que o Python está pronto, sem depender do Arduino.
+Faça isso primeiro: confirma que o Python está pronto, sem depender do Arduino. É também a forma como o projeto é demonstrado hoje (CLP simulado + Modbus TCP no PC, ver o aviso no início).
 
 1. Instale o **Python 3** pelo site python.org (marque **“Add python.exe to PATH”** no instalador). O Tkinter já vem junto.
 2. Abra o terminal (PowerShell ou o terminal do VS Code) e rode:
@@ -124,10 +147,12 @@ cd C:\workspace\CLP_Parte_Pratica
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python main.py --simular
+python -m unittest
+python main.py
 ```
 
-3. Clique em **Ligar**. O nível sobe e desce entre as linhas SP_MIN e SP_MAX e a lâmpada **BOMBA** liga/desliga sozinha. O painel “Ladder ao vivo” mostra cada linha energizando (veja `docs/ROTEIRO_BANCA.md`).
+3. Confira o status no canto superior direito: `● CLP simulado (Ladder a cada 50 ms) · tela ↔ CLP por Modbus TCP 127.0.0.1:502`. Se a porta 502 estiver ocupada, a tela avisa “Modbus falhou”; troque `MODBUS_PORTA` em `src/config.py`.
+4. Clique em **Ligar**. O nível sobe e desce entre as linhas SP_MIN e SP_MAX e a lâmpada **BOMBA** liga/desliga sozinha. O painel “Ladder ao vivo” mostra cada linha energizando (veja `docs/ROTEIRO_BANCA.md`).
 
 > Se `py` não funcionar, use `python`.
 
@@ -237,18 +262,23 @@ python main.py
 4. Deve aparecer **Conectado** em verde e o valor de **A0** mudando quando você mexe no sensor.
 5. Clique **Ligar** → lâmpada “Sistema ligado” acende.
 
-Painéis da tela:
+> **Projeto físico previsto.** Os itens 2 a 5 acima descrevem a versão antiga do supervisório, que falava com o Arduino por Modbus RTU. A tela atual **não tem** campo de Porta, Slave ID, botão Conectar nem calibração: ela sobe sozinha o CLP simulado e se conecta a ele por **Modbus TCP em 127.0.0.1:502** (ver o aviso no início). O mapa de endereços é o mesmo; ligar a tela a um CLP físico exigiria um servidor Modbus TCP do outro lado (por exemplo, o OpenPLC Runtime, apontando `MODBUS_HOST`/`MODBUS_PORTA` em `src/config.py`).
 
-* **Estado do CLP (Ladder):** lâmpadas das memórias e saídas do Ladder.
-* **Comandos remotos:** Ligar, Desligar, Reconhecer alarme (pulsos Modbus; o Ladder executa e zera).
-* **Setpoints:** em %; ao **Enviar**, vão para `%QW3`/`%QW4` e o **Ladder** passa a usá‑los (ao desligar o Arduino voltam ao padrão).
-* **Registro CSV:** cada conexão gera `registros/ensaio_AAAAMMDD_HHMMSS.csv` — evidência dos testes.
+Tela atual (CLP simulado + Modbus TCP):
 
-![Tela do supervisório](imagens/supervisorio.png)
+* **Topo:** status `● CLP simulado (Ladder a cada 50 ms) · tela ↔ CLP por Modbus TCP 127.0.0.1:502`.
+* **Esquerda:** reservatório com as linhas SP_MIN/SP_MAX, nível em % e `NIVEL_RAW (%IW0)`, lâmpadas das **saídas** `%QX0.0–0.3` e das **memórias do Ladder** `%QX1.3–1.7` (só leitura).
+* **Centro:** **Ladder ao vivo** com as 14 linhas (verde = contato fechado, azul = bobina ligada); clicar numa linha explica por que ela está ou não energizada. Embaixo, os **eventos** (cada tag que mudou e qual linha a escreveu; as ações aparecem como `IHM … Modbus FC05/FC06` ou `CAMPO … fio do painel`) e o **gráfico** nível × tempo.
+* **Direita:** **painel de botões** (entradas `%IX`, que fazem o papel dos fios do campo e não passam pelo Modbus), **comandos da IHM** Ligar / Desligar / Reconhecer (pulsos em `%QX1.0–1.2`, Modbus FC05; o Ladder executa e zera), **setpoints** em % (ao **Enviar setpoints**, vão para `%QW3`/`%QW4` por Modbus FC06 e o **Ladder** passa a usá‑los; ao reabrir o programa voltam ao padrão) e a caixa **“Falha: bomba gira a seco”** (processo simulado, fora do CLP).
+* **Rodapé / Registro CSV:** com `python main.py --registrar`, o ensaio é gravado em `registros/` — evidência dos testes.
+
+![Tela do supervisório: CLP simulado conversando com a tela por Modbus TCP 127.0.0.1:502](imagens/supervisorio.png)
 
 ---
 
 ## 11. Passo 7 — Calibração e operação
+
+> **Projeto físico previsto.** Na tela atual não há botões de calibração: a escala do sensor simulado é fixa em `src/config.py` (`ESCALA_SENSOR`: A/D 0 = vazio, 600 = cheio). A calibração abaixo vale para a montagem com sensor real.
 
 **Calibração (uma vez):**
 
@@ -311,12 +341,18 @@ Painéis da tela:
 CLP_Nivel_Agua/                 programa Ladder (PLCopen XML)
    plc.xml, beremiz.xml
    NivelAgua_equivalente_ST.txt
-main.py                         ponto de entrada do supervisório
-src/                            código do supervisório (ver README.md)
-tests/                          testes (Ladder Python = plc.xml, cenários, mapa Modbus)
-docs/                           matriz de rastreabilidade e roteiro da apresentação
+main.py                         ponto de entrada (abre a tela com o CLP simulado e o Modbus TCP)
+src/                            código (ver README.md)
+   config.py                    MODBUS_HOST/MODBUS_PORTA (127.0.0.1:502), escala do sensor
+   tags.py                      tabela de tags: nome → endereço IEC → endereço Modbus
+   clp/                         ladder.py, simulado.py (CLP), processo.py (reservatório),
+                                servidor_modbus.py (servidor TCP), cliente_modbus.py (tela)
+   interface/                   tela (janela.py, painéis)
+   extras/                      conversão % ↔ bruto, registro CSV
+tests/                          16 testes: test_ladder.py (12: Ladder Python = plc.xml, cenários)
+                                e test_modbus.py (4: mapa Modbus, FC05, FC06, entrada só leitura)
+docs/                           roteiros, matriz, guia interativo e slides v3 (.pptx/.pdf)
 requirements.txt                dependências Python
 imagens/                        diagramas (ligações, Ladder, tela)
-slides/                         apresentação da parte prática (.pptx)
-GUIA_DE_MONTAGEM.md / .pdf      este guia
+GUIA_DE_MONTAGEM.md             este guia
 ```
